@@ -1,0 +1,238 @@
+#!/usr/bin/env python3
+"""Run the Layer-1 offline eval from eval/decision_points.jsonl against a
+llama.cpp (or any OpenAI-compatible) chat endpoint.
+
+For each decision point the model sees the conversation prefix and must predict
+the next tool call. Prompts are rendered identically for every model so results
+are comparable; no model-specific tool-call template is involved.
+
+Scored per point:
+  valid_json   output contains a parseable JSON object with a "name"
+  name_match   predicted tool name equals the recorded one
+  arg_exact    arguments equal the recorded ones after whitespace normalisation
+  arg_primary  the primary argument (cmd/code/input/path/query) matches
+  narration    the model emitted prose besides the JSON object
+
+Stdlib only.
+"""
+import argparse
+import json
+import os
+import re
+import sys
+import time
+import urllib.error
+import urllib.request
+
+PRIMARY_KEYS = ("cmd", "command", "code", "input", "path", "query", "file", "pattern")
+JSON_RX = re.compile(r"\{.*\}", re.S)
+
+
+def norm(text):
+    return re.sub(r"\s+", " ", text or "").strip()
+
+
+def load_points(path, limit, stride):
+    pts = []
+    with open(path, encoding="utf-8", errors="replace") as fh:
+        for i, line in enumerate(fh):
+            if i % stride:
+                continue
+            try:
+                pts.append(json.loads(line))
+            except Exception:
+                continue
+            if len(pts) >= limit:
+                break
+    return pts
+
+
+def tool_catalog(points, limit=8):
+    """Derive 'name(arg keys)' lines from the recorded targets, so the prompt
+    advertises the same tool envelope the recorded calls used."""
+    keys, counts = {}, {}
+    for p in points:
+        t = p.get("target") or {}
+        name = t.get("name") or "?"
+        counts[name] = counts.get(name, 0) + 1
+        try:
+            args = json.loads(t.get("arguments") or "{}")
+        except Exception:
+            args = {}
+        if isinstance(args, dict):
+            keys.setdefault(name, set()).update(args.keys())
+    order = sorted(counts, key=lambda n: -counts[n])[:limit]
+    return ["%s(%s)" % (n, ", ".join(sorted(keys.get(n, [])))) for n in order]
+
+
+def render(point, system_text, max_chars, tools_line=""):
+    """Build a single user message holding the transcript and the ask."""
+    lines = []
+    used = 0
+    for m in reversed(point.get("context") or []):
+        role = m.get("role")
+        content = m.get("content") or ""
+        if role == "tool_call":
+            block = "tool_call(%s): %s" % (m.get("name"), content)
+        elif role == "tool_output":
+            block = "tool_output(%s): %s" % (m.get("name"), content)
+        else:
+            block = "%s: %s" % (role, content)
+        if used + len(block) > max_chars:
+            block = block[: max(0, max_chars - used)]
+        lines.append(block)
+        used += len(block)
+        if used >= max_chars:
+            break
+    lines.reverse()
+    prompt = (
+        "%s\n\n"
+        "You are continuing the session below on the same machine. Predict the "
+        "single next tool call the agent should make.\n\n"
+        "Available tools (name and argument keys): %s\n\n"
+        "=== CONVERSATION SO FAR ===\n%s\n=== END ===\n\n"
+        "Reply with exactly one JSON object and nothing else, using one of the "
+        "available tool names:\n"
+        '{"name": "<tool name>", "arguments": {<arguments>}}'
+    ) % (system_text, tools_line, "\n".join(lines))
+    return [{"role": "user", "content": prompt}]
+
+
+def call(endpoint, model, messages, timeout):
+    body = json.dumps({
+        "model": model,
+        "messages": messages,
+        "temperature": 0.0,
+        "max_tokens": 400,
+        "stream": False,
+    }).encode()
+    req = urllib.request.Request(endpoint.rstrip("/") + "/v1/chat/completions",
+                                 data=body, headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        data = json.loads(resp.read().decode())
+    return (data.get("choices") or [{}])[0].get("message", {}).get("content") or ""
+
+
+def parse_prediction(text):
+    m = JSON_RX.search(text)
+    if not m:
+        return None
+    try:
+        obj = json.loads(m.group(0))
+    except Exception:
+        return None
+    if not isinstance(obj, dict) or "name" not in obj:
+        return None
+    args = obj.get("arguments")
+    if isinstance(args, str):
+        try:
+            args = json.loads(args)
+        except Exception:
+            args = {"_raw": args}
+    if not isinstance(args, dict):
+        args = {"_raw": str(args)}
+    return {"name": str(obj.get("name")), "arguments": args}
+
+
+def primary_value(args):
+    for key in PRIMARY_KEYS:
+        if key in args and isinstance(args[key], str) and args[key].strip():
+            return args[key]
+    for v in args.values():
+        if isinstance(v, str) and v.strip():
+            return v
+    return ""
+
+
+def score(point, raw):
+    target = point.get("target") or {}
+    try:
+        t_args = json.loads(target.get("arguments") or "{}")
+    except Exception:
+        t_args = {"_raw": target.get("arguments")}
+    if not isinstance(t_args, dict):
+        t_args = {"_raw": str(t_args)}
+    pred = parse_prediction(raw)
+    out = {
+        "valid_json": pred is not None,
+        "name_match": False,
+        "arg_exact": False,
+        "arg_primary": False,
+        "narration": bool(JSON_RX.sub("", raw or "").strip()),
+        "target_name": target.get("name"),
+        "pred_name": pred["name"] if pred else None,
+        "raw": raw[:600],
+    }
+    if pred:
+        out["name_match"] = norm(pred["name"]) == norm(target.get("name"))
+        out["arg_exact"] = (pred["arguments"] == t_args) or (
+            norm(json.dumps(pred["arguments"], sort_keys=True)) ==
+            norm(json.dumps(t_args, sort_keys=True)))
+        p_primary, t_primary = norm(primary_value(pred["arguments"])), norm(primary_value(t_args))
+        out["arg_primary"] = bool(t_primary) and (
+            p_primary == t_primary or t_primary in p_primary or p_primary in t_primary)
+    return out
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--points", default="runs/eval/decision_points.jsonl")
+    ap.add_argument("--system", default=None, help="system prompt file (systems/<sha>.txt)")
+    ap.add_argument("--endpoint", required=True)
+    ap.add_argument("--model", required=True)
+    ap.add_argument("--out", required=True)
+    ap.add_argument("--limit", type=int, default=100)
+    ap.add_argument("--stride", type=int, default=20)
+    ap.add_argument("--max-ctx-chars", type=int, default=24000)
+    ap.add_argument("--timeout", type=int, default=600)
+    args = ap.parse_args()
+
+    system_text = ""
+    if args.system and os.path.exists(args.system):
+        with open(args.system, encoding="utf-8", errors="replace") as fh:
+            system_text = fh.read(6000)
+    if not system_text:
+        system_text = ("You are a coding agent operating on a Linux host with a "
+                       "shell tool. Prior steps in this session are shown below.")
+
+    points = load_points(args.points, args.limit, args.stride)
+    results, agg = [], {"n": 0, "valid_json": 0, "name_match": 0, "arg_exact": 0,
+                        "arg_primary": 0, "narration": 0, "errors": 0}
+    started = time.time()
+    with open(args.out, "w", encoding="utf-8") as fh:
+        for i, point in enumerate(points, 1):
+            messages = render(point, system_text, args.max_ctx_chars)
+            t0 = time.time()
+            try:
+                raw = call(args.endpoint, args.model, messages, args.timeout)
+            except Exception as exc:
+                agg["errors"] += 1
+                fh.write(json.dumps({"session_id": point.get("session_id"),
+                                     "error": str(exc)[:200]}) + "\n")
+                print("  [%d/%d] error: %s" % (i, len(points), str(exc)[:120]), file=sys.stderr)
+                continue
+            s = score(point, raw)
+            s["session_id"] = point.get("session_id")
+            s["cwd"] = point.get("cwd")
+            s["latency_s"] = round(time.time() - t0, 1)
+            agg["n"] += 1
+            for k in ("valid_json", "name_match", "arg_exact", "arg_primary", "narration"):
+                agg[k] += 1 if s[k] else 0
+            fh.write(json.dumps(s, ensure_ascii=False) + "\n")
+            if i % 10 == 0 or i == len(points):
+                el = time.time() - started
+                print("  [%d/%d] name_match=%d arg_primary=%d valid=%d (%.0fs elapsed)"
+                      % (i, len(points), agg["name_match"], agg["arg_primary"],
+                         agg["valid_json"], el), file=sys.stderr)
+    n = max(agg["n"], 1)
+    summary = {k: (round(v / n, 3) if k != "n" else v) for k, v in agg.items()}
+    summary["elapsed_s"] = round(time.time() - started, 1)
+    summary["model"] = args.model
+    summary["endpoint"] = args.endpoint
+    with open(args.out + ".summary.json", "w") as fh:
+        json.dump(summary, fh, indent=2, sort_keys=True)
+    print(json.dumps(summary, indent=2, sort_keys=True), file=sys.stderr)
+
+
+if __name__ == "__main__":
+    main()

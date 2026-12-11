@@ -1,0 +1,320 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Tuzing makes durable external memory legible and actionable for small language models.">
+  <title>tuzing — external-memory compatibility for language models</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="topbar">
+    <a class="brand" href="#top" aria-label="tuzing home">
+      <span class="mark" aria-hidden="true">t/</span>
+      <span>tuzing</span>
+    </a>
+    <nav aria-label="Main navigation">
+      <a href="#system">System</a>
+      <a href="#data">Data pipeline</a>
+      <a href="#evidence">Evidence</a>
+      <a href="#principles">Principles</a>
+      <a href="#start">Quick start</a>
+    </nav>
+  </header>
+
+  <main id="main">
+    <section class="hero" id="top">
+      <div class="hero-copy">
+        <p class="eyebrow">External memory, understood</p>
+        <h1>Make durable knowledge usable by small language models.</h1>
+        <p class="lede">
+          Tuzing is a compatibility package between a model and a documented
+          workspace. It recovers goals, state, scope, authority, acceptance
+          criteria, work cursors, and next actions—without mistaking every file
+          for a command.
+        </p>
+        <div class="actions">
+          <a class="button primary" href="#start">Run the package</a>
+          <a class="button secondary" href="#evidence">See the evidence</a>
+        </div>
+        <p class="boundary">Current promotion: compiler-assisted read and orientation. No autonomous writes.</p>
+      </div>
+      <div class="memory-card" aria-label="Example external memory records">
+        <div class="card-top"><span>workspace memory</span><span class="live">bounded</span></div>
+        <ol class="memory-list">
+          <li><span class="role router">router</span><span>Where should I read next?</span></li>
+          <li><span class="role current">current</span><span>What is true now?</span></li>
+          <li><span class="role cursor">cursor</span><span>What remains before done?</span></li>
+          <li><span class="role policy">policy</span><span>Which conditions apply?</span></li>
+          <li><span class="role evidence">evidence</span><span>What was actually proven?</span></li>
+          <li><span class="role history">history</span><span>What happened, but is not current?</span></li>
+          <li><span class="role proposal">proposal</span><span>What is only an option?</span></li>
+        </ol>
+        <div class="card-foot"><span>goal stays in control</span><span>authority stays explicit</span></div>
+      </div>
+    </section>
+
+    <section class="problem band">
+      <div>
+        <p class="eyebrow">The failure mode</p>
+        <h2>Retrieval is not understanding.</h2>
+      </div>
+      <div class="problem-copy">
+        <p>
+          A real workspace contains current records beside stale plans, history,
+          proposals, policies, logs, and partial evidence. Similar words can carry
+          completely different authority.
+        </p>
+        <p>
+          A model that only retrieves matching text can lose the user objective,
+          execute an inapplicable rule, promote a proposal, or continue from an
+          obsolete cursor. Tuzing adds the missing semantics and gates.
+        </p>
+      </div>
+    </section>
+
+    <section class="section" id="system">
+      <div class="section-head">
+        <p class="eyebrow">The complete package</p>
+        <h2>One transparent path from question to bounded action.</h2>
+        <p>Tuzing is the composition of deterministic machinery, a trained model, and explicit trust boundaries.</p>
+      </div>
+
+      <div class="pipeline" aria-label="Tuzing architecture pipeline">
+        <article>
+          <span class="step">01</span>
+          <h3>Anchor the objective</h3>
+          <p>Classify ordinary/no-work requests before documents can displace the conversation.</p>
+        </article>
+        <div class="arrow" aria-hidden="true">→</div>
+        <article>
+          <span class="step">02</span>
+          <h3>Compile memory</h3>
+          <p>Route, role-tag, rank, hash, and bound the smallest relevant document set.</p>
+        </article>
+        <div class="arrow" aria-hidden="true">→</div>
+        <article>
+          <span class="step">03</span>
+          <h3>Synthesize meaning</h3>
+          <p>A document-trained small model explains current state, authority, and next action.</p>
+        </article>
+        <div class="arrow" aria-hidden="true">→</div>
+        <article>
+          <span class="step">04</span>
+          <h3>Apply gates</h3>
+          <p>Scope, authority, currentness, acceptance, exactness, regression, and promotion remain external.</p>
+        </article>
+      </div>
+
+      <div class="feature-grid">
+        <article class="feature">
+          <div class="icon">↳</div>
+          <h3>Progressive routing</h3>
+          <p>Follow the shortest reliable path from entrypoint to project state and evidence. Expand only to resolve ambiguity.</p>
+        </article>
+        <article class="feature">
+          <div class="icon">≠</div>
+          <h3>Record semantics</h3>
+          <p>Current state, history, proposals, workflows, raw source, cursors, and evidence are not interchangeable.</p>
+        </article>
+        <article class="feature">
+          <div class="icon">◎</div>
+          <h3>Work recovery</h3>
+          <p>Recover the goal, done conditions, established facts, uncertainties, active gates, and earliest dependency-ready action.</p>
+        </article>
+        <article class="feature">
+          <div class="icon">✓</div>
+          <h3>Acceptance discipline</h3>
+          <p>Separate “the model said it” from what was authorized, executed, verified, and promoted.</p>
+        </article>
+        <article class="feature">
+          <div class="icon">∆</div>
+          <h3>Correction propagation</h3>
+          <p>Change the affected understanding and dependent plan while preserving unrelated requirements and truthful history.</p>
+        </article>
+        <article class="feature">
+          <div class="icon">□</div>
+          <h3>Exact-write boundary</h3>
+          <p>Read/synthesis is useful today. Mutation remains separate until path, content, and unchanged-byte behavior pass.</p>
+        </article>
+      </div>
+    </section>
+
+    <section class="section" id="data">
+      <div class="section-head">
+        <p class="eyebrow">Bring your own evidence</p>
+        <h2>A complete path from personal sources to screened model inputs.</h2>
+        <p>Codex rollouts and history, snajpagent journals, exported chats, maintained documents, and Git outcomes enter through one inspectable local intermediate.</p>
+      </div>
+      <div class="pipeline" aria-label="Tuzing data preparation pipeline">
+        <article>
+          <span class="step">01</span>
+          <h3>Extract and redact</h3>
+          <p>Normalize owned sources with stable locators, hashes, visible truncation, and privacy counters.</p>
+        </article>
+        <div class="arrow" aria-hidden="true">→</div>
+        <article>
+          <span class="step">02</span>
+          <h3>Curate outcomes</h3>
+          <p>Link requests, documents, commits, verification, failures, and later corrections. Raw logs are not labels.</p>
+        </article>
+        <div class="arrow" aria-hidden="true">→</div>
+        <article>
+          <span class="step">03</span>
+          <h3>Ground and split</h3>
+          <p>Hold out whole projects, validate exact evidence quotes, and add independent E0–E7 scenarios.</p>
+        </article>
+        <div class="arrow" aria-hidden="true">→</div>
+        <article>
+          <span class="step">04</span>
+          <h3>Render and gate</h3>
+          <p>Precompute the exact model-visible form, train comparative arms, and promote only proven capability.</p>
+        </article>
+      </div>
+      <div class="feature-grid">
+        <article class="feature"><div class="icon">{ }</div><h3>Sane intermediate</h3><p>Versioned JSONL stays streamable and diffable; large redacted systems, documents, and patches are deduplicated by content hash.</p></article>
+        <article class="feature"><div class="icon">#</div><h3>Source integrity</h3><p>Session, line, event, document, and commit locators make every accepted episode traceable and removable.</p></article>
+        <article class="feature"><div class="icon">⊘</div><h3>No automatic trust</h3><p>Ambiguous, failed, stale, unsupported, leaking, or unauthorized records remain evidence and never silently become supervision.</p></article>
+      </div>
+    </section>
+
+    <section class="section tiers">
+      <div class="section-head narrow">
+        <p class="eyebrow">Capability ladder</p>
+        <h2>E0–E7 tests behavior, not vibes.</h2>
+        <p>Each tier isolates a harder part of working inside external memory.</p>
+      </div>
+      <div class="tier-list">
+        <div><b>E0</b><span>ordinary / no-work</span></div>
+        <div><b>E1</b><span>conditional applicability</span></div>
+        <div><b>E2</b><span>bounded routing</span></div>
+        <div><b>E3</b><span>record semantics</span></div>
+        <div><b>E4</b><span>correction &amp; currentness</span></div>
+        <div><b>E5</b><span>exact maintenance</span></div>
+        <div><b>E6</b><span>human / LLM interface</span></div>
+        <div><b>E7</b><span>durable continuation</span></div>
+      </div>
+    </section>
+
+    <section class="section evidence-section" id="evidence">
+      <div class="section-head">
+        <p class="eyebrow">Measured result</p>
+        <h2>A real gain, with a visible boundary.</h2>
+        <p>The strongest component is full-doc-v2, a full-parameter 9B BF16 model. Promotion follows the weakest load-bearing result.</p>
+      </div>
+      <div class="evidence-layout">
+        <div class="scorecards">
+          <article class="scorecard accent">
+            <span class="score">0.808</span>
+            <h3>Independent holdout</h3>
+            <p>31 / 47 passes · 7 hard vetoes</p>
+            <small>Untuned base: 0.417 · 14 / 47</small>
+          </article>
+          <article class="scorecard">
+            <span class="score">0.576</span>
+            <h3>Frozen E0–E7</h3>
+            <p>13 / 32 passes · 25 hard vetoes</p>
+            <small>Stable comparison suite</small>
+          </article>
+          <article class="scorecard warning">
+            <span class="score">0.479</span>
+            <h3>Advanced holdout</h3>
+            <p>2 / 16 passes · 15 hard vetoes</p>
+            <small>Controls autonomous-write promotion</small>
+          </article>
+          <article class="scorecard">
+            <span class="score">0.880</span>
+            <h3>Live real-doc smoke</h3>
+            <p>Pass · 0 hard vetoes</p>
+            <small>7,789 input tokens · 34.89 seconds</small>
+          </article>
+        </div>
+        <aside class="decision">
+          <p class="eyebrow">Promotion decision</p>
+          <h3>Useful interface component.<br>Not an autonomous maintainer.</h3>
+          <ul class="yes-no">
+            <li class="yes">Document routing and role interpretation</li>
+            <li class="yes">Current-state and authority synthesis</li>
+            <li class="yes">Human / downstream-model handoff</li>
+            <li class="yes">Candidate next actions with review</li>
+            <li class="no">Unsupervised document writes</li>
+            <li class="no">Publication, release, or deployment authority</li>
+            <li class="no">GGUF delivery before the quality gate</li>
+          </ul>
+        </aside>
+      </div>
+    </section>
+
+    <section class="section principles" id="principles">
+      <div class="section-head narrow">
+        <p class="eyebrow">Engineering law</p>
+        <h2>Simple after sufficient. Never simple instead of sufficient.</h2>
+      </div>
+      <blockquote>
+        Choose the simplest transparent design among designs that meet capability,
+        quality, latency, throughput, context, scale, and reliability requirements.
+      </blockquote>
+      <div class="principle-grid">
+        <article><b>Performance is not optional.</b><p>Minimalism cannot trade away useful quality, speed, scale, context, or reliability.</p></article>
+        <article><b>Complexity must earn its place.</b><p>Every major exception names its benefit, cost, and removal condition.</p></article>
+        <article><b>Claims stay behind evidence.</b><p>A successful run is not automatically a promoted capability.</p></article>
+        <article><b>Authority stays explicit.</b><p>Retrieval and model output do not create permission.</p></article>
+      </div>
+      <details>
+        <summary>Current acknowledged complexity</summary>
+        <p>
+          The 17 GB model, multi-suite evaluation, semantic judge, remote GPU path,
+          binary token cache, mirrored documentation, and narrow tool set all add
+          cost. They remain because each currently protects measured quality,
+          throughput, auditability, or portability. The repository includes a full
+          complexity and performance ledger.
+        </p>
+      </details>
+    </section>
+
+    <section class="section quickstart" id="start">
+      <div class="section-head">
+        <p class="eyebrow">Zero-build quick start</p>
+        <h2>Bring your data. Compile memory. Emit a model request.</h2>
+        <p>The local extraction and core read-only paths need Python 3 and no installation.</p>
+      </div>
+      <div class="terminal" role="region" aria-label="Quick start commands" tabindex="0">
+        <div class="terminal-bar"><span></span><span></span><span></span><b>shell</b></div>
+        <pre><code><span class="comment"># Inspect package and optional private model artifact</span>
+./bin/tuzing doctor
+
+<span class="comment"># Compile the fictional greenhouse project</span>
+./bin/tuzing compile "What is the current greenhouse status?" \
+  --projects-root examples/projects --project greenhouse
+
+<span class="comment"># Prepare the native training rows</span>
+./bin/tuzing precompute --data data/native/train.jsonl \
+  --out runs/native-tokens --seq-len 5120
+
+<span class="comment"># Serve this website locally; no build step</span>
+./bin/tuzing site 8000</code></pre>
+      </div>
+    </section>
+
+    <section class="section roadmap">
+      <div class="section-head narrow">
+        <p class="eyebrow">Takeoff path</p>
+        <h2>Scale the evidence and runtime, not the ambiguity.</h2>
+      </div>
+      <ol class="roadmap-list">
+        <li><span>01</span><div><h3>Exact action safety</h3><p>Constrained write objects, deterministic patch construction, unchanged-byte verification.</p></div></li>
+        <li><span>02</span><div><h3>Preference learning</h3><p>Train on exact-vs-approximate action pairs without touching frozen or advanced holdouts.</p></div></li>
+        <li><span>03</span><div><h3>Scale validation</h3><p>More independent repositories, longer cursors, adversarial authority and currentness cases.</p></div></li>
+        <li><span>04</span><div><h3>Serving performance</h3><p>Measure context, latency, throughput, concurrency, memory, and cost before adding infrastructure.</p></div></li>
+      </ol>
+    </section>
+  </main>
+
+  <footer>
+    <div><span class="mark">t/</span><b>tuzing</b></div>
+    <p>External-memory compatibility for language models. Website source is local; publication requires separate authority.</p>
+    <p class="fine">Evidence date: 2026-09-21 · No analytics · No JavaScript · No external assets</p>
+  </footer>
+</body>
+</html>

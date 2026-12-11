@@ -1,43 +1,33 @@
 # Tuzing
 
-Tuzing turns a folder of project notes into a small, traceable context packet for
-an LLM. A current-state note, a retired runbook, and an unapproved proposal can
-all match the same query. Tuzing labels those roles and ranks the records before
-the model sees them.
+Tuzing fine-tunes an existing 9B language model for work grounded in durable
+project notes. It combines a deterministic context compiler with native-message
+training and evaluation. The compiler distinguishes current state, historical
+records, proposed work, and missing authority. Training covers reading and
+synthesis, next actions, and verification of completed work.
 
-## Try it locally
+## Start here
 
-You need Python 3.9 or later and Git. No install, model, or API key is needed for
-the example. From the repository root, compile the fictional greenhouse notes:
+- [Train and evaluate from a fresh clone](docs/training.md): supervised
+  fine-tuning, preference tuning, token preparation, and baseline evaluation.
+- [Included datasets](data/README.md): 768 fictional examples, 84 curated
+  training prefixes, frozen eval cases, and six native starting conversations.
+- [Research status and next experiment](docs/research-status.md): what improved,
+  what regressed, and how to continue without the original notebooks.
+- [Architecture](docs/package.md) and [data preparation](docs/data-pipeline.md).
+
+## Try the compiler without a model
+
+From the repository root, run:
 
 ```sh
-python3 bin/tuzing-doc-compile.py \
+./bin/tuzing doctor
+./bin/tuzing compile \
   'What is the current state of the greenhouse dashboard, and what should I check next?' \
   --projects-root examples/projects --project greenhouse --max-records 2
 ```
 
-The JSON packet includes a `read_order`, an excerpt for each selected record, and
-`ranking_reasons` that explain why it was included. This example selects the
-current state and the project README, leaving the retired setup out of the
-packet.
-
-To see exactly what a model would receive, emit the message packet:
-
-```sh
-python3 bin/tuzing-runtime.py \
-  'What is the current state of the greenhouse dashboard, and what should I check next?' \
-  --projects-root examples/projects --project greenhouse
-```
-
-This step makes no network request unless you explicitly add `--endpoint`.
-Treat the packet as sensitive if it contains your own notes: redaction is
-best effort. Review it before sending it to a model provider.
-
-## Scope
-
-This research preview covers document selection, ranking, excerpts, and
-prompt construction. It does not include training data, model weights, or prior
-experiment results. It does not execute model-proposed actions. A ranked
-excerpt is context, not proof that its instructions are current or authorized.
-
-Run the offline smoke tests with `python3 -m unittest discover -s tests -v`.
+The compiler reads the fictional greenhouse notes and emits the ranked snippets
+and the reason for each selection. Use `ask` instead of `compile` to see the
+messages that would go to a model. Without `--endpoint`, this does not contact
+any service. Neither command executes model proposals.

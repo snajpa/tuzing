@@ -1,0 +1,162 @@
+[
+  {
+    "argument_keys": [
+      "cmd",
+      "justification",
+      "login",
+      "max_output_tokens",
+      "tty",
+      "workdir",
+      "yield_time_ms"
+    ],
+    "name": "exec_command"
+  },
+  {
+    "argument_keys": [],
+    "name": "apply_patch"
+  },
+  {
+    "argument_keys": [
+      "explanation",
+      "plan"
+    ],
+    "name": "update_plan"
+  },
+  {
+    "argument_keys": [
+      "chars",
+      "max_output_tokens",
+      "session_id",
+      "yield_time_ms"
+    ],
+    "name": "write_stdin"
+  },
+  {
+    "argument_keys": [],
+    "name": "get_goal"
+  },
+  {
+    "argument_keys": [],
+    "name": "web_search_call"
+  },
+  {
+    "argument_keys": [
+      "objective"
+    ],
+    "name": "create_goal"
+  },
+  {
+    "argument_keys": [
+      "limit",
+      "query"
+    ],
+    "name": "tool_search_call"
+  },
+  {
+    "argument_keys": [],
+    "name": "exec"
+  },
+  {
+    "argument_keys": [
+      "cell_id",
+      "max_tokens",
+      "yield_time_ms"
+    ],
+    "name": "wait"
+  },
+  {
+    "argument_keys": [
+      "server",
+      "uri"
+    ],
+    "name": "read_mcp_resource"
+  },
+  {
+    "argument_keys": [
+      "cmd_text",
+      "path"
+    ],
+    "name": "rg"
+  },
+  {
+    "argument_keys": [
+      "fork_turns",
+      "message",
+      "task_name"
+    ],
+    "name": "spawn_agent"
+  },
+  {
+    "argument_keys": [],
+    "name": "list_agents"
+  },
+  {
+    "argument_keys": [
+      "message",
+      "target"
+    ],
+    "name": "send_message"
+  },
+  {
+    "argument_keys": [
+      "timeout_ms"
+    ],
+    "name": "wait_agent"
+  },
+  {
+    "argument_keys": [
+      "target"
+    ],
+    "name": "interrupt_agent"
+  },
+  {
+    "argument_keys": [
+      "message",
+      "target"
+    ],
+    "name": "followup_task"
+  },
+  {
+    "argument_keys": [],
+    "name": "get_me"
+  },
+  {
+    "argument_keys": [
+      "order",
+      "owner",
+      "page",
+      "query",
+      "repo",
+      "sort"
+    ],
+    "name": "search_issues"
+  },
+  {
+    "argument_keys": [
+      "direction",
+      "head",
+      "owner",
+      "page",
+      "perPage",
+      "repo",
+      "sort",
+      "state"
+    ],
+    "name": "list_pull_requests"
+  },
+  {
+    "argument_keys": [
+      "issue_number",
+      "method",
+      "owner",
+      "page",
+      "perPage",
+      "repo"
+    ],
+    "name": "issue_read"
+  },
+  {
+    "argument_keys": [],
+    "name": "cmd"
+  }
+]

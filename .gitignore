@@ -1,2 +1,13 @@
 __pycache__/
 *.py[cod]
+.venv/
+.pytest_cache/
+.hf/
+models/
+runs/
+outputs/
+*.safetensors
+*.gguf
+*.pt
+*.bin
+.env

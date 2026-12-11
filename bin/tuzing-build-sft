@@ -1,0 +1,330 @@
+#!/usr/bin/env python3
+"""Build the SFT training subset from the extracted Codex corpus.
+
+Keeps only the operator's own ("human") sessions, drops the evaluation
+holdout, dedupes resumed sessions by id, converts transcripts into the OpenAI
+chat format with function-style tool calls, and chunks them to a fixed token
+budget.
+
+Outputs, in --out:
+  train.jsonl   one example per line (system + conversation chunk)
+  tools.json    the tool catalog observed in the targets
+  stats.json    counters for the run
+
+Token counts use the model tokenizer when --tokenizer is given, otherwise a
+4-chars/token estimate. Run with the venv interpreter that has `tokenizers`:
+  ~/ai/artifacts/tuzing/sft/venv/bin/python ~/ai/bin/tuzing-build-sft
+"""
+import argparse
+import collections
+import json
+import os
+import re
+import sys
+
+BOILER = re.compile(
+    r"managed (tidefs|vibefs) codex|vibefs nexus worker|nexus worker s\d|team idle|mailbox updated"
+    r"|slot identity|you are the (project manager|developer|architect|researcher)", re.I)
+
+# Second scrub pass: the extractor already removed most credential shapes; this
+# also strips URL-embedded userinfo, which the first pass did not cover.
+SCRUB = [
+    ("url_userinfo", re.compile(r"(?<=://)[^/@\s:]+:[^/@\s]+(?=@)")),
+    ("private_key", re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----", re.S)),
+    ("openai_key", re.compile(r"\bsk-[A-Za-z0-9_-]{20,}\b")),
+    ("github_token", re.compile(r"\b(?:ghp|gho|ghu|ghs|ghr|github_pat)_[A-Za-z0-9_]{20,}\b")),
+    ("aws_key_id", re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b")),
+    ("bearer_token", re.compile(r"(?i)\bbearer\s+[A-Za-z0-9._~+/-]{20,}=*")),
+    ("jwt", re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b")),
+]
+
+
+def scrub(text):
+    if not text:
+        return text
+    for name, rx in SCRUB:
+        text = rx.sub("<<REDACTED:%s>>" % name, text)
+    return text
+
+
+class Counter:
+    def __init__(self, path=None):
+        self.tok = None
+        if path and os.path.exists(path):
+            try:
+                from tokenizers import Tokenizer
+                self.tok = Tokenizer.from_file(path)
+            except Exception as exc:
+                print("tokenizer unavailable (%s); using chars/4" % exc, file=sys.stderr)
+
+    def count(self, text):
+        if not text:
+            return 0
+        if self.tok is not None:
+            return len(self.tok.encode(text, add_special_tokens=False).ids)
+        return max(1, len(text) // 4)
+
+
+def strip_injection(text):
+    for tag in ("</environment_context>", "</INSTRUCTIONS>"):
+        if tag in text:
+            text = text.split(tag)[-1]
+    return re.sub(r"<[^>]{1,40}>", "", text).strip()
+
+
+def real_task(messages):
+    for m in messages:
+        if m["role"] != "user":
+            continue
+        text = strip_injection(m.get("content") or "")
+        if len(text) >= 30:
+            return text
+    return None
+
+
+def classify(task):
+    if not task:
+        return "no_task"
+    return "worker" if BOILER.search(task[:300]) else "human"
+
+
+def build_chat(rec, system_text, tool_cap, developer_cap, assistant_cap):
+    """Convert an extracted record into OpenAI-style chat messages."""
+    dev = []
+    msgs = []
+    pending = []
+    call_n = 0
+    for m in rec["messages"]:
+        role = m["role"]
+        content = m.get("content") or ""
+        content = scrub(content)
+        if role == "developer":
+            if sum(len(d) for d in dev) < developer_cap:
+                dev.append(content)
+        elif role == "user":
+            msgs.append({"role": "user", "content": content})
+        elif role == "assistant":
+            content = content[:assistant_cap]
+            if (msgs and msgs[-1]["role"] == "assistant" and not msgs[-1].get("tool_calls")
+                    and len(msgs[-1]["content"]) + len(content) <= assistant_cap):
+                msgs[-1]["content"] = (msgs[-1]["content"] + "\n" + content).strip()
+            else:
+                msgs.append({"role": "assistant", "content": content})
+        elif role == "tool_call":
+            call_n += 1
+            cid = "call_%d" % call_n
+            call = {"id": cid, "type": "function",
+                    "function": {"name": m.get("name") or "tool", "arguments": content or "{}"}}
+            pending.append(cid)
+            if msgs and msgs[-1]["role"] == "assistant" and not msgs[-1].get("tool_calls"):
+                msgs[-1].setdefault("tool_calls", []).append(call)
+            else:
+                msgs.append({"role": "assistant", "content": "", "tool_calls": [call]})
+        elif role == "tool_output":
+            if not pending:
+                # an output with no recorded call is meaningless and breaks
+                # chat templates; drop it
+                continue
+            cid = pending.pop(0)
+            msgs.append({"role": "tool", "tool_call_id": cid,
+                         "name": m.get("name") or "tool",
+                         "content": content[:tool_cap]})
+    system = system_text or ""
+    if dev:
+        system = (system + "\n\n" + "\n\n".join(dev)).strip()
+    return [{"role": "system", "content": system}] + msgs
+
+
+def safe_boundary(msgs, cut):
+    """Move the cut point back so no chunk ends with a dangling tool call."""
+    while cut > 0:
+        last = msgs[cut - 1]
+        if last["role"] == "tool" or (last["role"] == "assistant" and not last.get("tool_calls")):
+            return cut
+        if last["role"] == "assistant" and last.get("tool_calls"):
+            cut -= 1
+            continue
+        cut -= 1
+    return 0
+
+
+def chunk_session(system_msg, msgs, counter, max_tokens, min_tail=200):
+    chunks = []
+    i = 0
+    while i < len(msgs):
+        cur = []
+        used = counter.count(system_msg["content"])
+        j = i
+        while j < len(msgs):
+            m = msgs[j]
+            cost = counter.count(m.get("content") or "")
+            for c in m.get("tool_calls") or []:
+                cost += counter.count(c["function"]["arguments"]) + 8
+            if cur and used + cost > max_tokens:
+                break
+            cur.append(m)
+            used += cost
+            j += 1
+        cut = j
+        if j < len(msgs):
+            safe = safe_boundary(msgs, j)
+            if safe > i + 1:
+                cur = msgs[i:safe]
+                cut = safe
+        if not cur:
+            cur = [msgs[i]]
+            cut = i + 1
+        chunks.append(cur)
+        i = cut
+        if len(msgs) - i < min_tail:
+            break
+    return chunks
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--dataset", default="runs/sessions.jsonl")
+    ap.add_argument("--systems", default="runs/systems")
+    ap.add_argument("--holdout", default="runs/eval/holdout.jsonl")
+    ap.add_argument("--out", default="runs/sft")
+    ap.add_argument("--tokenizer", default="data/sft/tokenizer.json.resolved")
+    ap.add_argument("--max-chunk-tokens", type=int, default=8192)
+    ap.add_argument("--chunks-per-session", type=int, default=2)
+    ap.add_argument("--system-chars", type=int, default=6000)
+    ap.add_argument("--developer-cap", type=int, default=4000)
+    ap.add_argument("--tool-cap", type=int, default=4000)
+    ap.add_argument("--assistant-cap", type=int, default=20000,
+                    help="max chars per merged assistant turn")
+    ap.add_argument("--max-sessions", type=int, default=0)
+    ap.add_argument("--max-messages", type=int, default=2000,
+                    help="truncate a session to this many messages before chunking")
+    ap.add_argument("--target-tokens", type=int, default=0, help="stop once this many tokens are written")
+    args = ap.parse_args()
+
+    os.makedirs(args.out, exist_ok=True)
+    counter = Counter(args.tokenizer)
+    print("tokenizer: %s" % ("real" if counter.tok else "chars/4 fallback"), file=sys.stderr)
+
+    holdout = set()
+    if os.path.exists(args.holdout):
+        with open(args.holdout) as fh:
+            for line in fh:
+                try:
+                    holdout.add(json.loads(line)["id"])
+                except Exception:
+                    pass
+    print("holdout ids: %d" % len(holdout), file=sys.stderr)
+
+    # Pass 1: classify and dedupe (keep the richest record per session id).
+    kept = {}
+    stats = collections.Counter()
+    with open(args.dataset, "r", encoding="utf-8", errors="replace") as fh:
+        for line in fh:
+            try:
+                rec = json.loads(line)
+            except Exception:
+                stats["parse_errors"] += 1
+                continue
+            stats["sessions_seen"] += 1
+            if rec["id"] in holdout:
+                stats["skipped_holdout"] += 1
+                continue
+            if classify(real_task(rec["messages"])) != "human":
+                stats["skipped_worker"] += 1
+                continue
+            prev = kept.get(rec["id"])
+            if prev is None or rec["n_messages"] > prev["n_messages"]:
+                if prev is not None:
+                    stats["deduped"] += 1
+                kept[rec["id"]] = rec
+            else:
+                stats["deduped"] += 1
+    print("human training sessions: %d (deduped %d)" % (len(kept), stats["deduped"]), file=sys.stderr)
+
+    tools = collections.OrderedDict()
+    written = 0
+    total_tokens = 0
+    train_path = os.path.join(args.out, "train.jsonl")
+    with open(train_path, "w", encoding="utf-8") as out:
+        for sid in sorted(kept):
+            rec = kept[sid]
+            sys_text = ""
+            sp = rec.get("system_path")
+            if sp:
+                full = os.path.join(os.path.dirname(args.systems), sp)
+                if os.path.exists(full):
+                    with open(full, encoding="utf-8", errors="replace") as sfh:
+                        sys_text = sfh.read(args.system_chars)
+            chat = build_chat(rec, sys_text, args.tool_cap, args.developer_cap, args.assistant_cap)
+            system_msg, msgs = chat[0], chat[1:]
+            if not any(m["role"] == "tool" for m in msgs):
+                stats["skipped_no_tools"] += 1
+                continue
+            msgs = msgs[:args.max_messages]
+            while msgs and msgs[0]["role"] == "tool":
+                msgs.pop(0)
+                stats["orphan_tool_dropped"] += 1
+            chunks = chunk_session(system_msg, msgs, counter, args.max_chunk_tokens)
+            n_pick = max(1, args.chunks_per_session)
+            if len(chunks) <= n_pick:
+                picks = list(range(len(chunks)))
+            else:
+                rest = sorted(range(1, len(chunks)),
+                              key=lambda i: (-sum(1 for m in chunks[i] if m.get("tool_calls")), i))
+                picks = sorted([0] + rest[:n_pick - 1])
+            for rank, ci in enumerate(picks[:args.chunks_per_session]):
+                chunk = list(chunks[ci])
+                # drop every tool result whose call is not present in this
+                # chunk, so each example pairs calls and results exactly
+                clean, pending_ids = [], set()
+                for m in chunk:
+                    if m["role"] == "tool" and m.get("tool_call_id") not in pending_ids:
+                        stats["orphan_tool_dropped"] += 1
+                        continue
+                    clean.append(m)
+                    for c in m.get("tool_calls") or []:
+                        pending_ids.add(c["id"])
+                    if m["role"] == "tool":
+                        pending_ids.discard(m.get("tool_call_id"))
+                chunk = clean
+                n_tok = counter.count(system_msg["content"]) + sum(
+                    counter.count(m.get("content") or "") for m in chunk)
+                example = {
+                    "id": sid, "chunk": ci, "rank": rank, "n_chunks": len(chunks),
+                    "cwd": rec.get("cwd"), "ts": rec.get("ts"),
+                    "system_sha256": rec.get("system_sha256"),
+                    "n_tokens": n_tok,
+                    "n_tool_calls": sum(len(m.get("tool_calls") or []) for m in chunk),
+                    "messages": [system_msg] + chunk,
+                }
+                for m in chunk:
+                    for c in m.get("tool_calls") or []:
+                        name = c["function"]["name"]
+                        try:
+                            argkeys = sorted(json.loads(c["function"]["arguments"]).keys())
+                        except Exception:
+                            argkeys = []
+                        tools.setdefault(name, set()).update(argkeys)
+                out.write(json.dumps(example, ensure_ascii=False) + "\n")
+                written += 1
+                total_tokens += n_tok
+                if args.target_tokens and total_tokens >= args.target_tokens:
+                    break
+            if args.target_tokens and total_tokens >= args.target_tokens:
+                break
+            if args.max_sessions and written >= args.max_sessions:
+                break
+
+    with open(os.path.join(args.out, "tools.json"), "w") as fh:
+        json.dump([{"name": n, "argument_keys": sorted(k)} for n, k in tools.items()],
+                  fh, indent=2, sort_keys=True)
+    stats["examples_written"] = written
+    stats["tokens_written"] = total_tokens
+    stats["tools_seen"] = len(tools)
+    with open(os.path.join(args.out, "stats.json"), "w") as fh:
+        json.dump(dict(stats), fh, indent=2, sort_keys=True)
+    print(json.dumps(dict(stats), indent=2, sort_keys=True), file=sys.stderr)
+
+
+if __name__ == "__main__":
+    main()

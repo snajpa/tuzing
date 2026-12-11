@@ -1,0 +1,209 @@
+#!/usr/bin/env python3
+"""Build the fine-tune evaluation sets from the extracted Codex corpus.
+
+Splits sessions into "worker" (templated automated-session prompts) and "human"
+(the operator's own requests), then builds holdouts, offline decision points and
+a replay shortlist from the human sessions only.
+
+Produces, under --out:
+  composition.json        session counts by class, cwd family and month
+  holdout.jsonl           held-out human sessions (recency slice + id-hash sample)
+  decision_points.jsonl   prefix + recorded next tool call, for offline scoring
+  replay_shortlist.md     replayable human tasks with git anchors
+
+Stdlib only.
+"""
+import argparse
+import hashlib
+import json
+import os
+import re
+import sys
+import collections
+
+RX_ID = re.compile(r'^\{"id": "([^"]+)"')
+
+WORKER = re.compile(
+    r"managed (tidefs|vibefs) codex|vibefs nexus worker|nexus worker s\d|you are the "
+    r"(project manager|developer|architect|researcher)|team idle|mailbox updated|slot identity",
+    re.I)
+
+
+def strip_injection(text):
+    for tag in ("</environment_context>", "</INSTRUCTIONS>"):
+        if tag in text:
+            text = text.split(tag)[-1]
+    return re.sub(r"<[^>]{1,40}>", "", text).strip()
+
+
+def real_task(messages):
+    """First user message that looks like an actual request, injections removed."""
+    for m in messages:
+        if m["role"] != "user":
+            continue
+        text = strip_injection(m.get("content") or "")
+        if len(text) < 30:
+            continue
+        return text
+    return None
+
+
+def classify(task):
+    if not task:
+        return "no_task"
+    return "worker" if WORKER.search(task[:300]) else "human"
+
+
+def load_db(path):
+    out = {}
+    if path and os.path.exists(path):
+        with open(path) as fh:
+            for line in fh:
+                p = line.rstrip("\n").split("|")
+                if len(p) >= 2:
+                    out[p[0]] = (p[1], p[2] if len(p) > 2 else "")
+    return out
+
+
+def flatten(messages, idx, max_messages, max_chars):
+    window = messages[max(0, idx - max_messages):idx]
+    out, total = [], 0
+    for m in reversed(window):
+        text = m.get("content") or ""
+        if total + len(text) > max_chars:
+            text = text[: max(0, max_chars - total)]
+            if text:
+                out.append({"role": m["role"], "name": m.get("name"),
+                            "content": text + "\n<<TRUNCATED>>"})
+            break
+        out.append({"role": m["role"], "name": m.get("name"), "content": text})
+        total += len(text)
+    out.reverse()
+    return out
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--dataset", default="runs/sessions.jsonl")
+    ap.add_argument("--db", default="/tmp/db_sha.txt")
+    ap.add_argument("--out", default="runs/eval")
+    ap.add_argument("--max-points", type=int, default=2000)
+    ap.add_argument("--points-per-session", type=int, default=6)
+    ap.add_argument("--max-ctx-messages", type=int, default=12)
+    ap.add_argument("--max-ctx-chars", type=int, default=40000)
+    ap.add_argument("--replay-min-calls", type=int, default=5)
+    ap.add_argument("--replay-max-calls", type=int, default=60)
+    args = ap.parse_args()
+
+    os.makedirs(args.out, exist_ok=True)
+    db = load_db(args.db)
+
+    comp = collections.Counter()
+    by_month = collections.Counter()
+    by_cwd = collections.Counter()
+    worker_cwd = collections.Counter()
+    keep = []           # (line, record-ish metadata)
+
+    with open(args.dataset, "r", encoding="utf-8", errors="replace") as fh:
+        for line in fh:
+            m = RX_ID.match(line)
+            if not m:
+                continue
+            try:
+                rec = json.loads(line)
+            except Exception:
+                comp["parse_error"] += 1
+                continue
+            task = real_task(rec["messages"])
+            cls = classify(task)
+            comp[cls] += 1
+            by_month[(rec.get("ts") or "?")[:7]] += 1
+            by_cwd[rec.get("cwd") or "?"] += 1
+            if cls != "human":
+                worker_cwd[rec.get("cwd") or "?"] += 1
+                continue
+            keep.append((rec, task))
+
+    # Held-out human sessions: the recent slice (2026-08/09) plus a deterministic
+    # 8% id-hash sample of the rest, so training never sees those families.
+    holdout = set()
+    recent = 0
+    for rec, _task in keep:
+        ts = (rec.get("ts") or "")[:7]
+        if ts in ("2026-08", "2026-09"):
+            holdout.add(rec["id"])
+            recent += 1
+        else:
+            h = int(hashlib.sha1(rec["id"].encode()).hexdigest()[:8], 16) % 100
+            if h < 8:
+                holdout.add(rec["id"])
+
+    with open(os.path.join(args.out, "composition.json"), "w") as fh:
+        json.dump({
+            "classes": dict(comp),
+            "human_sessions": len(keep),
+            "held_out": len(holdout),
+            "held_out_recent": recent,
+            "by_month": dict(sorted(by_month.items())),
+            "top_cwd_all": by_cwd.most_common(12),
+            "top_cwd_worker": worker_cwd.most_common(8),
+        }, fh, indent=2)
+
+    with open(os.path.join(args.out, "holdout.jsonl"), "w") as fh:
+        for rec, _task in keep:
+            if rec["id"] in holdout:
+                fh.write(json.dumps({"id": rec["id"], "ts": rec.get("ts"),
+                                     "cwd": rec.get("cwd")}) + "\n")
+
+    points = 0
+    replay = []
+    seen_tasks = set()
+    with open(os.path.join(args.out, "decision_points.jsonl"), "w") as out:
+        for rec, task in keep:
+            if rec["id"] not in holdout:
+                continue
+            taken = 0
+            for i, msg in enumerate(rec["messages"]):
+                if msg["role"] != "tool_call":
+                    continue
+                if taken >= args.points_per_session or points >= args.max_points:
+                    break
+                ctx = flatten(rec["messages"], i, args.max_ctx_messages, args.max_ctx_chars)
+                out.write(json.dumps({
+                    "session_id": rec["id"], "step": i, "cwd": rec.get("cwd"),
+                    "ts": rec.get("ts"), "system_sha256": rec.get("system_sha256"),
+                    "task": task[:400], "had_narration": bool(ctx and ctx[-1]["role"] == "assistant"),
+                    "context": ctx,
+                    "target": {"name": msg.get("name"), "arguments": msg.get("content")},
+                }, ensure_ascii=False) + "\n")
+                points += 1
+                taken += 1
+            sha, cwd = db.get(rec["id"], ("", rec.get("cwd") or ""))
+            if sha and args.replay_min_calls <= rec["n_tool_calls"] <= args.replay_max_calls \
+                    and rec.get("turns_completed") and task[:100] not in seen_tasks:
+                seen_tasks.add(task[:100])
+                replay.append({
+                    "id": rec["id"], "sha": sha, "cwd": cwd, "ts": rec.get("ts"),
+                    "calls": rec["n_tool_calls"], "task": task[:300].replace("\n", " "),
+                    "model": rec.get("model"),
+                })
+
+    with open(os.path.join(args.out, "replay_shortlist.md"), "w") as fh:
+        fh.write("# Replay shortlist (held-out human tasks, git-anchored)\n\n")
+        fh.write(f"{len(replay)} distinct tasks: 5-60 tool calls, >=1 completed turn, "
+                 f"start commit recorded, templated worker sessions excluded.\n")
+        fh.write("Pick 10-20; each needs an objective end-state check agreed before running.\n\n")
+        fh.write("| id | sha | calls | cwd | task |\n|---|---|---|---|---|\n")
+        for r in sorted(replay, key=lambda r: -r["calls"])[:80]:
+            fh.write(f"| {r['id'][:18]} | {r['sha'][:8]} | {r['calls']} | "
+                     f"{r['cwd'][:24]} | {r['task'][:130].replace('|', '/')} |\n")
+
+    print(json.dumps({
+        "classes": dict(comp), "human_sessions": len(keep), "held_out": len(holdout),
+        "held_out_recent": recent, "decision_points": points, "replay_candidates": len(replay),
+        "by_month": dict(sorted(by_month.items())),
+    }, indent=2), file=sys.stderr)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,138 @@
+#!/usr/bin/env python3
+"""Small front door for the tuzing compatibility package."""
+from __future__ import annotations
+
+import json
+import os
+import pathlib
+import sys
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+TOOLS = {
+    "ask": "tuzing-runtime.py",
+    "compile": "tuzing-doc-compile.py",
+    "compile-records": "tuzing-managed-record.py",
+    "score-choices": "tuzing-hf-choice.py",
+    "retrieve-examples": "tuzing-retrieve-examples.py",
+    "verify-writes": "tuzing-write-verify.py",
+    "ingest": "tuzing-ingest.py",
+    "split-projects": "tuzing-project-split.py",
+    "bundle-docs": "tuzing-doc-bundles.py",
+    "extract-episodes": "tuzing-doc-corpus.py",
+    "ground-views": "tuzing-doc-grounded.py",
+    "assemble": "tuzing-doc-assemble.py",
+    "build-preferences": "tuzing-preference-pairs.py",
+    "precompute": "tuzing-precompute-tokens.py",
+    "eval": "tuzing-doc-eval.py",
+    "judge": "tuzing-doc-judge.py",
+    "generate-cases": "tuzing-doc-variants.py",
+}
+
+
+def usage() -> None:
+    print("""usage: tuzing <command> [arguments]
+
+commands:
+  doctor           inspect package components and optional private model artifact
+  ask              compile relevant external memory, then emit/call a model request
+  compile          compile bounded role-aware document state
+  compile-records  compile typed canonical record updates without touching files
+  score-choices    rank fixed-width opaque candidate IDs with a local HF model
+  retrieve-examples build choice prompts from a disjoint train-example bank
+  verify-writes    construct authorized exact replacements without touching files
+  ingest           normalize personal logs, chats, documents, and Git into safe records
+  split-projects   create a deterministic project-disjoint split draft
+  bundle-docs      build role-tagged document bundles from reviewed project splits
+  extract-episodes materialize reviewed evidence-linked episode catalogs
+  ground-views     generate and exact-quote-validate grounded document-work views
+  generate-cases   build the independent E0-E7 scenario corpus
+  assemble         combine screened grounded and independent views by split
+  build-preferences create scorer-proven chosen/rejected correction pairs
+  precompute       render/tokenize accepted training rows before paid GPU use
+  eval             score document-work predictions deterministically
+  judge            adjudicate document-work predictions semantically
+  site [PORT]      serve the zero-build project website locally (default: 8000)
+  help             show this help
+
+Tuzing never executes model-proposed writes. Exact writes require a separate,
+explicit verifier because the selected model has not passed that promotion gate.
+""")
+
+
+def doctor() -> int:
+    required = [
+        "README.md",
+        "bin/tuzing-runtime.py",
+        "bin/tuzing-doc-compile.py",
+        "bin/tuzing-managed-record.py",
+        "bin/tuzing-hf-choice.py",
+        "bin/tuzing-retrieve-examples.py",
+        "bin/tuzing-write-verify.py",
+        "bin/tuzing-ingest.py",
+        "bin/tuzing-project-split.py",
+        "bin/tuzing-doc-bundles.py",
+        "bin/tuzing-doc-corpus.py",
+        "bin/tuzing-doc-grounded.py",
+        "bin/tuzing-doc-assemble.py",
+        "bin/tuzing-precompute-tokens.py",
+        "bin/tuzing-doc-eval.py",
+        "bin/tuzing-doc-judge.py",
+        "docs/package.md",
+        "docs/choice-retrieval.md",
+        "docs/data-pipeline.md",
+        "docs/complexity-ledger.md",
+        "site/index.html",
+        "site/style.css",
+    ]
+    checks = {path: (ROOT / path).is_file() for path in required}
+    default_model = pathlib.Path(
+        os.environ.get(
+            "TUZING_MODEL_DIR",
+            "runs/model",
+        )
+    )
+    model_files = {
+        "directory": str(default_model),
+        "present": default_model.is_dir(),
+        "config": (default_model / "config.json").is_file(),
+        "weights": (default_model / "model.safetensors").is_file(),
+        "sha256_record": (default_model / "model.safetensors.sha256").is_file(),
+    }
+    result = {
+        "format": "tuzing-doctor-v1",
+        "package_ready": all(checks.values()),
+        "required_files": checks,
+        "selected_model": model_files,
+        "promotion": "compiler-assisted read/orientation only",
+        "write_execution": False,
+        "website": str(ROOT / "site/index.html"),
+    }
+    print(json.dumps(result, indent=2, sort_keys=True))
+    return 0 if result["package_ready"] else 1
+
+
+def exec_python(script: str, args: list[str]) -> None:
+    target = ROOT / "bin" / script
+    os.execv(sys.executable, [sys.executable, str(target), *args])
+
+
+def main() -> None:
+    if len(sys.argv) < 2 or sys.argv[1] in {"help", "-h", "--help"}:
+        usage()
+        return
+    command, args = sys.argv[1], sys.argv[2:]
+    if command == "doctor":
+        raise SystemExit(doctor())
+    if command == "site":
+        port = args[0] if args else "8000"
+        os.execv(sys.executable, [sys.executable, "-m", "http.server", port,
+                                  "--bind", "127.0.0.1", "--directory", str(ROOT / "site")])
+    if command in TOOLS:
+        exec_python(TOOLS[command], args)
+    print(f"unknown command: {command}", file=sys.stderr)
+    usage()
+    raise SystemExit(2)
+
+
+if __name__ == "__main__":
+    main()

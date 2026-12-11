@@ -157,12 +157,13 @@ def excerpt(content: str, query: list[str], cap: int = 6000) -> str:
 
 def live_documents(project: pathlib.Path, helper: Any, max_file_chars: int) -> list[dict[str, Any]]:
     selected, linked = helper.select_files(project)
+    redact = helper.load_redactor(pathlib.Path(helper.__file__).parent)
     repo = project
     while repo.parent != repo and not (repo / ".git").exists():
         repo = repo.parent
     docs = []
     for path in selected:
-        rec, _ = helper.read_record(path, project, linked, repo, helper.redact, max_file_chars)
+        rec, _ = helper.read_record(path, project, linked, repo, redact, max_file_chars)
         docs.append({"path": rec["path"], "project_relative_path": rec["project_relative_path"],
                      "role": rec["role"], "source_sha256": rec["source_sha256"],
                      "git_blob": rec.get("head_blob"), "worktree_dirty": rec["worktree_dirty"],

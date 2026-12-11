@@ -5,13 +5,12 @@ from __future__ import annotations
 import argparse
 import collections
 import hashlib
+import importlib.util
 import json
 import pathlib
 import re
 import subprocess
 from typing import Any
-
-from tuzing_redact import redact
 
 TEXT_SUFFIXES = {".md", ".txt", ".json", ".yaml", ".yml"}
 LINK_RX = re.compile(r"\[[^\]]*\]\(([^)]+)\)|`([^`\n]+\.(?:md|txt|json|ya?ml)(?:#[^`\n]*)?)`", re.I)
@@ -24,6 +23,15 @@ ROLE_QUOTAS = {
 
 def sha256_bytes(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
+
+
+def load_redactor(script_dir: pathlib.Path):
+    path = script_dir / "tuzing-doc-corpus.py"
+    spec = importlib.util.spec_from_file_location("tuzing_doc_corpus_redactor", path)
+    module = importlib.util.module_from_spec(spec)
+    assert spec.loader
+    spec.loader.exec_module(module)
+    return module.redact
 
 
 def classify_role(path: pathlib.Path, project_root: pathlib.Path) -> str:
@@ -230,6 +238,7 @@ def main() -> None:
     repo = pathlib.Path(args.repo).resolve()
     splits = json.loads(pathlib.Path(args.splits).read_text(encoding="utf-8"))
     mapping = validate_splits(splits, projects_root)
+    redact = load_redactor(pathlib.Path(__file__).resolve().parent)
     out_dir = pathlib.Path(args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     bundles = [build_bundle(projects_root / project, split, repo, redact,
